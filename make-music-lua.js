@@ -80,7 +80,7 @@ const SLOT_USES = { overworld: "Overworld", ending: "Ending", level9: "LastDunge
 const counts = new Uint16Array(65536), touched = [];
 // the same track appearing in two packs (even under another name, or as a near-copy) is not a rival
 const normTrackName = s => foldName(String(s || "").replace(/^\s*\d+\s*(?:[-.–]\s*)?/, "")).replace(/[^a-z0-9]/g, "");
-const normGameName = s => foldName(String(s || "")).replace(/\biii\b/g, "3").replace(/\bii\b/g, "2").replace(/\biv\b/g, "4");
+const normGameName = s => foldName(String(s || "")).toLowerCase().replace(/\biii\b/g, "3").replace(/\bii\b/g, "2").replace(/\biv\b/g, "4");
 const dup = (a, b) => {
   if (normTrackName(a.title) && normTrackName(a.title) === normTrackName(b.title) && normGameName(a.game) === normGameName(b.game)) return true;
   const n = Math.min(300, a.data.length, b.data.length); let k = 0;
