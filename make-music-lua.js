@@ -121,3 +121,11 @@ const lua = fs.readFileSync(path.join(__dirname, "template.lua"), "utf8").replac
 fs.writeFileSync(process.env.NOWPLAYING_OUT || path.join(__dirname, "music-now-zora.lua"), lua);
 console.log(`Matched ${best.sure} of 12 slots across ${PACKS.length} packs (${cands.length} tracks, ${cached ? "from cache" : "parsed"}, layout ${LAYOUT.name}, ${((Date.now() - t0) / 1000).toFixed(1)}s). Unmatched: ${Object.entries(best.out).filter(([, v]) => v === "unknown").map(([k]) => k).join(", ") || "none"}.`);
 if (best.dbg.length) console.log("Unsure slots:\n  " + best.dbg.join("\n  "));
+
+// Keep the Windows console open when launched by double-clicking or a shortcut.
+// Set NOWPLAYING_NO_PAUSE=1 to disable this when running interactively.
+if (process.stdin.isTTY && process.env.NOWPLAYING_NO_PAUSE !== "1") {
+  console.log("\nPress Enter to close this window...");
+  process.stdin.resume();
+  process.stdin.once("data", () => process.exit(0));
+}
