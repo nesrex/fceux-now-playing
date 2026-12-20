@@ -4,6 +4,7 @@
 // Pack list: the arguments, or packs-zora.txt (one path per line). A path can be a .json5 file or a folder (searched for .json5 files).
 const fs = require("fs"), path = require("path");
 const c = require("./core.js");
+const { inflateRawSync } = require("zlib");
 const { foldName } = require("./fold.js");
 const t0 = Date.now();
 const [rom, ...given] = process.argv.slice(2);
@@ -27,27 +28,54 @@ const mapper = (R[6] >> 4) | (R[7] & 0xF0);
 const order = mapper === 4 ? [L8, L16] : [L16, L8];
 const LAYOUT = inRange(order[1]) > inRange(order[0]) ? order[1] : order[0];
 
-// Only the first 1500 bytes of each track are compared, so only the first 2000 base64 characters are kept.
-// The parsed result is cached in pack-cache.json until a pack file's size or modified time changes.
-const CACHE = path.join(__dirname, "pack-cache.json"), PREFIX_CHARS = 2000;
+// Decode the same three pack formats accepted by the Custom Music Tool.
+// Decode before truncating: slicing compressed Base64 corrupts deflate tracks.
+const CACHE = path.join(__dirname, "pack-cache.json"), COMPARE_BYTES = 1500;
+function decodePackData(value) {
+  if (typeof value !== "string" || !value) return null;
+  if (/^hex:/i.test(value)) {
+    const hex = value.slice(4).replace(/\s+/g, "");
+    if (hex.length % 2 || !/^[0-9a-f]*$/i.test(hex)) throw new Error("invalid hex music data");
+    return Buffer.from(hex, "hex");
+  }
+  if (/^deflate:/i.test(value)) return inflateRawSync(Buffer.from(value.slice(8).replace(/\s+/g, ""), "base64"));
+  return Buffer.from(value.replace(/\s+/g, ""), "base64");
+}
 function loadCands(files) {
   const sig = files.map(f => { const s = fs.statSync(f); return `${f}|${s.size}|${s.mtimeMs}`; });
-  const toCand = t => ({ title: t.title, game: t.game, data: Buffer.from(t.b64, "base64") });
+  const cacheVersion = 2;
   try {
     const cached = JSON.parse(fs.readFileSync(CACHE, "utf8"));
-    if (cached.sig.length === sig.length && cached.sig.every((x, i) => x === sig[i])) return { cands: cached.cands.map(toCand), cached: true };
+    if (cached.version === cacheVersion && cached.sig.length === sig.length && cached.sig.every((x, i) => x === sig[i])) {
+      return { cands: cached.cands.map(t => ({ ...t, data: Buffer.from(t.hex, "hex") })), cached: true };
+    }
   } catch (e) {}
+
   const raw = [];
   for (const f of files) {
     const pack = c.parseJson5(fs.readFileSync(f, "utf8"));
-    for (const g of pack.groups) for (const it of g.items) {
-      if (typeof it.data !== "string" || !it.data) continue;
-      raw.push({ title: it.title, game: g.title, b64: it.data.slice(0, PREFIX_CHARS) });
+    const groups = [...(pack.groups || [])];
+    if (Array.isArray(pack.single) && pack.single.length) {
+      groups.unshift({ title: path.basename(f).replace(/\.json5$/i, ""), items: pack.single });
+    }
+    for (const g of groups) for (const it of (g.items || [])) {
+      if (it.enabled === false || typeof it.data !== "string" || !it.data) continue;
+      try {
+        const data = decodePackData(it.data);
+        if (!data || !data.length) continue;
+        raw.push({ title: it.title || "Untitled", game: g.title || "Unknown game", uses: Array.isArray(it.uses) ? it.uses : [], hex: data.subarray(0, COMPARE_BYTES).toString("hex") });
+      } catch (err) {
+        console.warn(`${f}: could not decode ${it.title || "unnamed track"}: ${err.message}`);
+      }
     }
   }
-  try { fs.writeFileSync(CACHE, JSON.stringify({ sig, cands: raw })); } catch (e) {}
-  return { cands: raw.map(toCand), cached: false };
+  try { fs.writeFileSync(CACHE, JSON.stringify({ version: cacheVersion, sig, cands: raw })); } catch (e) {}
+  return { cands: raw.map(t => ({ ...t, data: Buffer.from(t.hex, "hex") })), cached: false };
 }
+
+// Pack use-tags guide the candidate pool for each ZORA slot; the ROM byte match still
+// determines the song, so tags alone can never create a false positive.
+const SLOT_USES = { overworld: "Overworld", ending: "Ending", level9: "LastDungeon", title: "Title", level1: "Dungeon", level2: "Dungeon", level3: "Dungeon", level4: "Dungeon", level5: "Dungeon", level6: "Dungeon", level7: "Dungeon", level8: "Dungeon" };
 
 const counts = new Uint16Array(65536), touched = [];
 // the same track appearing in two packs (even under another name, or as a near-copy) is not a rival
@@ -58,8 +86,10 @@ function matchPack(cands) {
   for (const [name, n] of Object.entries(SONGS)) {
     const off = slotOff(n, LAYOUT);
     let best = null, second = 0;
-    for (const t of cands) {
-      const len = Math.min(t.data.length, 1500); if (off < 0 || off + len > R.length) continue;
+    const tagged = cands.filter(t => t.uses.includes(SLOT_USES[name]));
+    const pool = tagged.length ? tagged : cands;
+    for (const t of pool) {
+      const len = Math.min(t.data.length, COMPARE_BYTES); if (off < 0 || off + len > R.length) continue;
       // bytes that match outright, plus 16-bit words that moved by the same amount (relocated pointers)
       let same = 0;
       for (let i = 0; i < len; i++) {
