@@ -95,6 +95,7 @@ function matchPack(cands) {
     let best = null, second = null;
     const tagged = cands.filter(t => t.uses.includes(SLOT_USES[name]));
     const pool = tagged.length ? tagged : cands;
+    const ranked = [];
     for (const t of pool) {
       const len = Math.min(t.data.length, COMPARE_BYTES); if (off < 0 || off + len > R.length) continue;
       // bytes that match outright, plus 16-bit words that moved by the same amount (relocated pointers)
@@ -105,12 +106,11 @@ function matchPack(cands) {
       }
       let moved = 0; for (const d of touched) { if (counts[d] > moved) moved = counts[d]; counts[d] = 0; }
       touched.length = 0;
-      const s = (same + 2 * moved) / len;
-      if (!best || s > best.s) {
-        if (best && !dup(best.t, t) && (!second || best.s > second.s)) second = best;
-        best = { s, t };
-      } else if (!dup(best.t, t) && (!second || s > second.s)) second = { s, t };
+      ranked.push({ s: (same + 2 * moved) / len, t });
     }
+    ranked.sort((a, b) => b.s - a.s);
+    best = ranked[0] || null;
+    second = best ? (ranked.find(candidate => !dup(best.t, candidate.t)) || null) : null;
     // an essentially exact copy (0.98+) wins over a lower-scoring near-copy of the same song
     const secondScore = second ? second.s : 0;
     const ok = best && best.s > 0.20 && (best.s > secondScore + 0.03 || (best.s >= 0.95 && best.s > secondScore + 0.01));
