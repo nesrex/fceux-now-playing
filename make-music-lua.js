@@ -85,7 +85,7 @@ function matchPack(cands) {
   const out = {}, dbg = []; let sure = 0;
   for (const [name, n] of Object.entries(SONGS)) {
     const off = slotOff(n, LAYOUT);
-    let best = null, second = 0;
+    let best = null, second = null;
     const tagged = cands.filter(t => t.uses.includes(SLOT_USES[name]));
     const pool = tagged.length ? tagged : cands;
     for (const t of pool) {
@@ -94,17 +94,21 @@ function matchPack(cands) {
       let same = 0;
       for (let i = 0; i < len; i++) {
         if (R[off + i] === t.data[i]) same++;
-        if (i + 1 < len) { const d = ((R[off + i] | R[off + i + 1] << 8) - (t.data[i] | t.data[i + 1] << 8)) & 0xFFFF; if (d && counts[d]++ === 0) touched.push(d); }
+        if (i + 1 < len) { const d = (((R[off + i] | (R[off + i + 1] << 8)) - (t.data[i] | (t.data[i + 1] << 8))) & 0xFFFF); if (d && counts[d]++ === 0) touched.push(d); }
       }
       let moved = 0; for (const d of touched) { if (counts[d] > moved) moved = counts[d]; counts[d] = 0; }
       touched.length = 0;
       const s = (same + 2 * moved) / len;
-      if (!best || s > best.s) { if (best && !dup(best.t, t)) second = best.s; best = { s, t }; } else if (s > second && !dup(best.t, t)) second = s;
+      if (!best || s > best.s) {
+        if (best && !dup(best.t, t) && (!second || best.s > second.s)) second = best;
+        best = { s, t };
+      } else if (!dup(best.t, t) && (!second || s > second.s)) second = { s, t };
     }
     // an essentially exact copy (0.98+) wins over a lower-scoring near-copy of the same song
-    const ok = best && best.s > 0.20 && (best.s > second + 0.03 || (best.s >= 0.95 && best.s > second + 0.01));
+    const secondScore = second ? second.s : 0;
+    const ok = best && best.s > 0.20 && (best.s > secondScore + 0.03 || (best.s >= 0.95 && best.s > secondScore + 0.01));
     if (ok) sure++;
-    if (!ok) dbg.push(`${name}: best ${best ? `${best.t.title} (${best.t.game}) ${best.s.toFixed(3)}` : "none"}, runner-up ${second.toFixed(3)}, tagged pool ${tagged.length}, searched ${pool.length}`);
+    if (!ok) dbg.push(`${name}: best ${best ? `${best.t.title} (${best.t.game}) ${best.s.toFixed(3)}` : "none"}, runner-up ${second ? `${second.t.title} (${second.t.game}) ${second.s.toFixed(3)}` : "none"}, tagged pool ${tagged.length}, searched ${pool.length}`);
     out[name] = ok ? `${best.t.title.replace(/^\s*\d+\s*[-.–]\s*/, "")} (${best.t.game})` : "unknown";
   }
   return { out, sure, dbg };
