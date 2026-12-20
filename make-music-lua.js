@@ -43,7 +43,7 @@ function decodePackData(value) {
 }
 function loadCands(files) {
   const sig = files.map(f => { const s = fs.statSync(f); return `${f}|${s.size}|${s.mtimeMs}`; });
-  const cacheVersion = 2;
+  const cacheVersion = 3;
   try {
     const cached = JSON.parse(fs.readFileSync(CACHE, "utf8"));
     if (cached.version === cacheVersion && cached.sig.length === sig.length && cached.sig.every((x, i) => x === sig[i])) {
@@ -63,7 +63,7 @@ function loadCands(files) {
       try {
         const data = decodePackData(it.data);
         if (!data || !data.length) continue;
-        raw.push({ title: it.title || "Untitled", game: g.title || "Unknown game", uses: Array.isArray(it.uses) ? it.uses : [], hex: data.subarray(0, COMPARE_BYTES).toString("hex") });
+        raw.push({ title: it.title || "Untitled", game: g.title || "Unknown game", packFile: f, uses: Array.isArray(it.uses) ? it.uses : [], hex: data.subarray(0, COMPARE_BYTES).toString("hex") });
       } catch (err) {
         console.warn(`${f}: could not decode ${it.title || "unnamed track"}: ${err.message}`);
       }
@@ -115,7 +115,7 @@ function matchPack(cands) {
     const secondScore = second ? second.s : 0;
     const ok = best && best.s > 0.20 && (best.s > secondScore + 0.03 || (best.s >= 0.95 && best.s > secondScore + 0.01));
     if (ok) sure++;
-    if (!ok) dbg.push(`${name}: best ${best ? `${best.t.title} (${best.t.game}) ${best.s.toFixed(3)}` : "none"}, runner-up ${second ? `${second.t.title} (${second.t.game}) ${second.s.toFixed(3)}` : "none"}, tagged pool ${tagged.length}, searched ${pool.length}`);
+    if (!ok) dbg.push(`${name}: best ${best ? `${best.t.title} (${best.t.game}) ${best.s.toFixed(3)} [${best.t.packFile || "source unknown"}]` : "none"}, runner-up ${second ? `${second.t.title} (${second.t.game}) ${second.s.toFixed(3)} [${second.t.packFile || "source unknown"}]` : "none"}, tagged pool ${tagged.length}, searched ${pool.length}`);
     out[name] = ok ? `${best.t.title.replace(/^\s*\d+\s*[-.–]\s*/, "")} (${best.t.game})` : "unknown";
   }
   return { out, sure, dbg };
