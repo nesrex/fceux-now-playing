@@ -104,7 +104,7 @@ function matchPack(cands) {
     // an essentially exact copy (0.98+) wins over a lower-scoring near-copy of the same song
     const ok = best && best.s > 0.20 && (best.s > second + 0.03 || (best.s >= 0.95 && best.s > second + 0.01));
     if (ok) sure++;
-    if (!ok) dbg.push(`${name}: best ${best ? best.s.toFixed(2) : "none"}, runner-up ${second.toFixed(2)}`);
+    if (!ok) dbg.push(`${name}: best ${best ? `${best.t.title} (${best.t.game}) ${best.s.toFixed(3)}` : "none"}, runner-up ${second.toFixed(3)}, tagged pool ${tagged.length}, searched ${pool.length}`);
     out[name] = ok ? `${best.t.title.replace(/^\s*\d+\s*[-.–]\s*/, "")} (${best.t.game})` : "unknown";
   }
   return { out, sure, dbg };
@@ -112,7 +112,7 @@ function matchPack(cands) {
 
 const { cands, cached } = loadCands(PACKS);
 const best = matchPack(cands);
-if (!best || best.sure === 0) { console.log("No pack matched this ROM (0 of 12). Not written."); process.exit(1); }
+if (!cands.length) { console.log("No usable tracks found in the supplied packs. Not written."); process.exit(1); }
 const clean = s => s.replace(/[\x00-\x1f\x7f]/g, " ");   // control characters would come out as text in Lua 5.1
 const fold = s => foldName(clean(s));   // FCEUX font is ASCII only (see fold.js)
 const names = Object.entries(best.out).map(([k, v]) => `  ${k} = ${JSON.stringify(clean(v))},`).join("\n");
