@@ -43,7 +43,7 @@ function decodePackData(value) {
 }
 function loadCands(files) {
   const sig = files.map(f => { const s = fs.statSync(f); return `${f}|${s.size}|${s.mtimeMs}`; });
-  const cacheVersion = 2;
+  const cacheVersion = 3;
   try {
     const cached = JSON.parse(fs.readFileSync(CACHE, "utf8"));
     if (cached.version === cacheVersion && cached.sig.length === sig.length && cached.sig.every((x, i) => x === sig[i])) {
@@ -63,7 +63,7 @@ function loadCands(files) {
       try {
         const data = decodePackData(it.data);
         if (!data || !data.length) continue;
-        raw.push({ title: it.title || "Untitled", game: g.title || "Unknown game", uses: Array.isArray(it.uses) ? it.uses : [], hex: data.subarray(0, COMPARE_BYTES).toString("hex") });
+        raw.push({ title: it.title || "Untitled", game: g.title || "Unknown game", packFile: f, uses: Array.isArray(it.uses) ? it.uses : [], hex: data.subarray(0, COMPARE_BYTES).toString("hex") });
       } catch (err) {
         console.warn(`${f}: could not decode ${it.title || "unnamed track"}: ${err.message}`);
       }
@@ -79,32 +79,43 @@ const SLOT_USES = { overworld: "Overworld", ending: "Ending", level9: "LastDunge
 
 const counts = new Uint16Array(65536), touched = [];
 // the same track appearing in two packs (even under another name, or as a near-copy) is not a rival
-const dup = (a, b) => { const n = Math.min(300, a.data.length, b.data.length); let k = 0; for (let i = 0; i < n; i++) if (a.data[i] === b.data[i]) k++; return n > 0 && k / n >= 0.8; };
+const normTrackName = s => foldName(String(s || "").replace(/^\s*\d+\s*(?:[-.–]\s*)?/, "")).replace(/[^a-z0-9]/g, "");
+const normGameName = s => foldName(String(s || "")).toLowerCase().replace(/\biii\b/g, "3").replace(/\bii\b/g, "2").replace(/\biv\b/g, "4");
+const dup = (a, b) => {
+  if (normTrackName(a.title) && normTrackName(a.title) === normTrackName(b.title) && normGameName(a.game) === normGameName(b.game)) return true;
+  const n = Math.min(300, a.data.length, b.data.length); let k = 0;
+  for (let i = 0; i < n; i++) if (a.data[i] === b.data[i]) k++;
+  return n > 0 && k / n >= 0.8;
+};
 
 function matchPack(cands) {
   const out = {}, dbg = []; let sure = 0;
   for (const [name, n] of Object.entries(SONGS)) {
     const off = slotOff(n, LAYOUT);
-    let best = null, second = 0;
+    let best = null, second = null;
     const tagged = cands.filter(t => t.uses.includes(SLOT_USES[name]));
     const pool = tagged.length ? tagged : cands;
+    const ranked = [];
     for (const t of pool) {
       const len = Math.min(t.data.length, COMPARE_BYTES); if (off < 0 || off + len > R.length) continue;
       // bytes that match outright, plus 16-bit words that moved by the same amount (relocated pointers)
       let same = 0;
       for (let i = 0; i < len; i++) {
         if (R[off + i] === t.data[i]) same++;
-        if (i + 1 < len) { const d = ((R[off + i] | R[off + i + 1] << 8) - (t.data[i] | t.data[i + 1] << 8)) & 0xFFFF; if (d && counts[d]++ === 0) touched.push(d); }
+        if (i + 1 < len) { const d = (((R[off + i] | (R[off + i + 1] << 8)) - (t.data[i] | (t.data[i + 1] << 8))) & 0xFFFF); if (d && counts[d]++ === 0) touched.push(d); }
       }
       let moved = 0; for (const d of touched) { if (counts[d] > moved) moved = counts[d]; counts[d] = 0; }
       touched.length = 0;
-      const s = (same + 2 * moved) / len;
-      if (!best || s > best.s) { if (best && !dup(best.t, t)) second = best.s; best = { s, t }; } else if (s > second && !dup(best.t, t)) second = s;
+      ranked.push({ s: (same + 2 * moved) / len, t });
     }
+    ranked.sort((a, b) => b.s - a.s);
+    best = ranked[0] || null;
+    second = best ? (ranked.find(candidate => !dup(best.t, candidate.t)) || null) : null;
     // an essentially exact copy (0.98+) wins over a lower-scoring near-copy of the same song
-    const ok = best && best.s > 0.3 && (best.s > second + 0.10 || (best.s >= 0.95 && best.s > second + 0.03));
+    const secondScore = second ? second.s : 0;
+    const ok = best && best.s > 0.20 && (best.s > secondScore + 0.03 || (best.s >= 0.95 && best.s > secondScore + 0.01));
     if (ok) sure++;
-    if (!ok) dbg.push(`${name}: best ${best ? best.s.toFixed(2) : "none"}, runner-up ${second.toFixed(2)}`);
+    if (!ok) dbg.push(`${name}: best ${best ? `${best.t.title} (${best.t.game}) ${best.s.toFixed(3)} [${best.t.packFile || "source unknown"}]` : "none"}, runner-up ${second ? `${second.t.title} (${second.t.game}) ${second.s.toFixed(3)} [${second.t.packFile || "source unknown"}]` : "none"}, tagged pool ${tagged.length}, searched ${pool.length}`);
     out[name] = ok ? `${best.t.title.replace(/^\s*\d+\s*[-.–]\s*/, "")} (${best.t.game})` : "unknown";
   }
   return { out, sure, dbg };
@@ -112,7 +123,7 @@ function matchPack(cands) {
 
 const { cands, cached } = loadCands(PACKS);
 const best = matchPack(cands);
-if (!best || best.sure === 0) { console.log("No pack matched this ROM (0 of 12). Not written."); process.exit(1); }
+if (!cands.length) { console.log("No usable tracks found in the supplied packs. Not written."); process.exit(1); }
 const clean = s => s.replace(/[\x00-\x1f\x7f]/g, " ");   // control characters would come out as text in Lua 5.1
 const fold = s => foldName(clean(s));   // FCEUX font is ASCII only (see fold.js)
 const names = Object.entries(best.out).map(([k, v]) => `  ${k} = ${JSON.stringify(clean(v))},`).join("\n");
@@ -121,3 +132,11 @@ const lua = fs.readFileSync(path.join(__dirname, "template.lua"), "utf8").replac
 fs.writeFileSync(process.env.NOWPLAYING_OUT || path.join(__dirname, "music-now-zora.lua"), lua);
 console.log(`Matched ${best.sure} of 12 slots across ${PACKS.length} packs (${cands.length} tracks, ${cached ? "from cache" : "parsed"}, layout ${LAYOUT.name}, ${((Date.now() - t0) / 1000).toFixed(1)}s). Unmatched: ${Object.entries(best.out).filter(([, v]) => v === "unknown").map(([k]) => k).join(", ") || "none"}.`);
 if (best.dbg.length) console.log("Unsure slots:\n  " + best.dbg.join("\n  "));
+
+// Keep the Windows console open when launched by double-clicking or a shortcut.
+// Set NOWPLAYING_NO_PAUSE=1 to disable this when running interactively.
+if (process.stdin.isTTY && process.env.NOWPLAYING_NO_PAUSE !== "1") {
+  console.log("\nPress Enter to close this window...");
+  process.stdin.resume();
+  process.stdin.once("data", () => process.exit(0));
+}
